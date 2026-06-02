@@ -190,7 +190,7 @@ function pushBlock(halo, solid, px, py, size, color, opts = {}) {
   const inset = opts.inset ?? 2;
   const [r, g, b] = color;
   if (glow > 0) {
-    const pad = size * 0.45;
+    const pad = size * 0.28; // kleinerer Halo -> Blöcke laufen weniger ineinander
     quad(halo, px - pad, py - pad, size + pad*2, size + pad*2, [r, g, b, glow * fade]);
   }
   quad(solid, px, py, size, size, [r*0.30, g*0.30, b*0.30, fade]);
@@ -225,84 +225,96 @@ function render(c, ctx, halo, solid, resW, resH) {
 // ============================== Audio ==============================
 const Audio = (() => {
   let ctx = null, master = null, muted = false, seqTimer = null, step = 0, nextNoteTime = 0;
-  const BPM = 150, STEP = 60 / BPM / 4; // 16tel
-  // Bass-/Lead-Pattern (MIDI-Noten, 0 = Pause)
-  const BASS = [33,0,33,0, 36,0,33,0, 31,0,31,0, 28,0,30,0];
-  const LEAD = [69,72,76,72, 71,74,67,71, 69,67,64,67, 72,76,79,76];
+  // Tempo wächst progressiv mit dem Level; Basis bewusst entspannt.
+  let bpm = 92;
+  const stepDur = () => 60 / bpm / 4; // Dauer eines 16tels
+  const STEPS = 64; // 4 Takte -> langer, ruhiger Loop
+  // Sanfte Moll-Progression (Wurzel-MIDI-Noten), ein Akkord pro Takt
+  const PROG = [45, 52, 48, 41]; // Am - Em - Cm-ish - F
+  const TRIAD = [0, 3, 7, 10];   // weiche, leicht jazzige Schichtung
+  const ARP = [0, 7, 3, 10];     // dezente Arpeggio-Intervalle
   const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
   function ensure() {
     if (ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     ctx = new AC();
-    master = ctx.createGain(); master.gain.value = 0.5; master.connect(ctx.destination);
+    master = ctx.createGain(); master.gain.value = 0.45; master.connect(ctx.destination);
     startSeq();
   }
   function resume() { ensure(); if (ctx.state === "suspended") ctx.resume(); }
 
-  // Ein-Ton-Synth mit Hüllkurve
-  function tone(freq, dur, { type = "square", gain = 0.2, slideTo = null, when = 0 } = {}) {
+  // Ein-Ton-Synth mit weicher Hüllkurve (einstellbares Attack für Pads)
+  function tone(freq, dur, { type = "sine", gain = 0.2, slideTo = null, when = 0, attack = 0.01 } = {}) {
     if (!ctx || muted) return;
     const t = ctx.currentTime + when;
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(gain, t + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.02);
   }
-  function kick(when) {
+  function kick(when, peak = 0.35) {
     if (!ctx || muted) return;
     const t = ctx.currentTime + when;
     const o = ctx.createOscillator(), g = ctx.createGain();
-    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
-    g.gain.setValueAtTime(0.6, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
-    o.connect(g).connect(master); o.start(t); o.stop(t + 0.2);
+    o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.22);
   }
-  function noiseHat(when, g = 0.08) {
+  function noiseHat(when, g = 0.04) {
     if (!ctx || muted) return;
-    const t = ctx.currentTime + when, len = 0.03;
+    const t = ctx.currentTime + when, len = 0.025;
     const buf = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate);
     const d = buf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
     const src = ctx.createBufferSource(); src.buffer = buf;
     const gain = ctx.createGain(); gain.gain.value = g;
-    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 7000;
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 8000;
     src.connect(hp).connect(gain).connect(master); src.start(t);
   }
 
-  // Look-ahead-Scheduler (klassisches Web-Audio-Pattern)
+  // Look-ahead-Scheduler (klassisches Web-Audio-Pattern), liest bpm dynamisch
   function scheduler() {
-    while (nextNoteTime < ctx.currentTime + 0.1) {
+    const sd = stepDur();
+    while (nextNoteTime < ctx.currentTime + 0.15) {
       const when = nextNoteTime - ctx.currentTime;
       if (!muted) {
-        if (step % 4 === 0) kick(when);
-        if (step % 2 === 0) noiseHat(when, step % 4 === 2 ? 0.12 : 0.06);
-        const bn = BASS[step]; if (bn) tone(mtof(bn), STEP * 1.8, { type: "sawtooth", gain: 0.12, when });
-        const ln = LEAD[step]; if (ln) tone(mtof(ln), STEP * 0.9, { type: "square", gain: 0.05, when });
+        const bar = (step / 16) | 0;            // 0..3
+        const root = PROG[bar % PROG.length];
+        const beat = step % 16;
+        if (beat === 0 || beat === 8) kick(when, 0.30);          // ruhiger Puls, 2x pro Takt
+        if (beat % 4 === 2) noiseHat(when, 0.035);                // dezente Offbeat-Hats
+        if (beat === 0) {                                         // langer Sub-Bass am Taktanfang
+          tone(mtof(root - 12), sd * 14, { type: "sine", gain: 0.11, when, attack: 0.02 });
+          TRIAD.forEach(iv => tone(mtof(root + iv), sd * 15, { type: "sine", gain: 0.03, when, attack: 0.6 })); // weiches Pad
+        }
+        if (beat % 4 === 0) tone(mtof(root + 12 + ARP[(step / 4) % ARP.length]), sd * 3, { type: "triangle", gain: 0.045, when, attack: 0.05 });
       }
-      step = (step + 1) % 16;
-      nextNoteTime += STEP;
+      step = (step + 1) % STEPS;
+      nextNoteTime += sd;
     }
   }
   function startSeq() {
-    nextNoteTime = ctx.currentTime + 0.05; step = 0;
+    nextNoteTime = ctx.currentTime + 0.06; step = 0;
     seqTimer = setInterval(scheduler, 25);
   }
 
   return {
     resume,
+    setLevel(l) { bpm = Math.min(170, 92 + (l - 1) * 9); }, // progressiv schneller pro Level
     toggleMute() { muted = !muted; return muted; },
-    move()    { tone(330, 0.05, { gain: 0.12 }); },
-    rotate()  { tone(520, 0.06, { type: "triangle", gain: 0.14 }); },
-    soft()    { tone(180, 0.04, { gain: 0.08 }); },
-    lock()    { tone(120, 0.10, { type: "sawtooth", gain: 0.15, slideTo: 70 }); },
-    hard()    { tone(90, 0.14, { type: "sawtooth", gain: 0.22, slideTo: 45 }); },
+    move()    { tone(294, 0.05, { type: "sine", gain: 0.05 }); },
+    rotate()  { tone(440, 0.06, { type: "triangle", gain: 0.06 }); },
+    soft()    { tone(196, 0.04, { type: "sine", gain: 0.04 }); },
+    lock()    { tone(110, 0.12, { type: "sine", gain: 0.10, slideTo: 70 }); },
+    hard()    { tone(82, 0.16, { type: "triangle", gain: 0.14, slideTo: 48 }); },
     clear(n)  { [0,1,2,3].slice(0, Math.max(1, n)).forEach((i) =>
-                  tone(mtof(72 + i*4 + n*2), 0.18, { type: "square", gain: 0.18, when: i*0.05 })); },
-    levelup() { [60,64,67,72].forEach((m,i) => tone(mtof(m),0.12,{type:"triangle",gain:0.15,when:i*0.06})); },
-    over()    { tone(330, 0.6, { type: "sawtooth", gain: 0.2, slideTo: 60 }); },
+                  tone(mtof(67 + i*4), 0.22, { type: "triangle", gain: 0.10, when: i*0.07, attack: 0.02 })); },
+    levelup() { [60,64,67,72].forEach((m,i) => tone(mtof(m),0.16,{type:"sine",gain:0.10,when:i*0.08,attack:0.02})); },
+    over()    { tone(220, 0.7, { type: "sine", gain: 0.14, slideTo: 55 }); },
   };
 })();
 
@@ -334,6 +346,7 @@ function reset() {
   board = Array.from({ length: H }, () => new Array(W).fill(null));
   bag = []; piece = nextFromBag(); upcoming = nextFromBag();
   score = 0; lines = 0; level = 1; fallMs = 500; lastDrop = 0; over = false; paused = false; flash = 0;
+  Audio.setLevel(1);
   document.getElementById("overlay").classList.remove("show");
   syncHud();
 }
@@ -353,7 +366,7 @@ function lock() {
     fallMs = Math.max(50, 500 - (level - 1) * 40);
     flash = 1; shake();
     Audio.clear(cleared);
-    if (level > prevLevel) Audio.levelup();
+    if (level > prevLevel) { Audio.setLevel(level); Audio.levelup(); }
   } else {
     Audio.lock();
   }
@@ -411,15 +424,15 @@ function frame(now) {
   const halo = [], solid = [];
   // gelegte Blöcke
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    if (board[y][x]) pushBlock(halo, solid, x*CELL, y*CELL, CELL, board[y][x], { glow: 0.45 });
+    if (board[y][x]) pushBlock(halo, solid, x*CELL, y*CELL, CELL, board[y][x], { glow: 0.22 });
   }
   if (!over) {
     const gy = ghostY();
     for (const [x, y] of coords(piece, null, 0, gy - piece.y)) {
-      if (y >= 0 && !board[y][x]) pushBlock(halo, solid, x*CELL, y*CELL, CELL, COLORS[piece.kind], { fade: 0.30, glow: 0.15, inset: 4 });
+      if (y >= 0 && !board[y][x]) pushBlock(halo, solid, x*CELL, y*CELL, CELL, COLORS[piece.kind], { fade: 0.30, glow: 0.08, inset: 4 });
     }
     for (const [x, y] of coords(piece)) {
-      if (y >= 0) pushBlock(halo, solid, x*CELL, y*CELL, CELL, COLORS[piece.kind], { glow: 0.7 });
+      if (y >= 0) pushBlock(halo, solid, x*CELL, y*CELL, CELL, COLORS[piece.kind], { glow: 0.38 });
     }
   }
   // Line-Clear-Blitz: weißer Voll-Quad, der ausklingt
@@ -437,7 +450,7 @@ function frame(now) {
   const sz = 24;
   const offX = (nextCanvas.width  - (mxx-mnx+1)*sz)/2 - mnx*sz;
   const offY = (nextCanvas.height - (mxy-mny+1)*sz)/2 - mny*sz;
-  for (const [x, y] of cs) pushBlock(nh, ns, offX + x*sz, offY + y*sz, sz, COLORS[upcoming.kind], { glow: 0.6 });
+  for (const [x, y] of cs) pushBlock(nh, ns, offX + x*sz, offY + y*sz, sz, COLORS[upcoming.kind], { glow: 0.35 });
   render(ngl, next, nh, ns, nextCanvas.width, nextCanvas.height);
 
   if (!over && !paused) step(now);
