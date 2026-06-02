@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clautris·gl — TECHNO</title>
+<style>
+  :root { --fg:#f0f3ff; --dim:#8b93b8; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    color: var(--fg);
+    font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    display: flex; align-items: center; justify-content: center; gap: 28px;
+    user-select: none; -webkit-user-select: none;
+    background: #05060c;
+  }
+  /* Animierter, knallbunter Techno-Hintergrund */
+  #bg {
+    position: fixed; inset: -20%; z-index: -1;
+    background:
+      radial-gradient(circle at 20% 30%, #ff00aa55, transparent 45%),
+      radial-gradient(circle at 80% 20%, #00e5ff55, transparent 45%),
+      radial-gradient(circle at 70% 80%, #aa00ff55, transparent 45%),
+      radial-gradient(circle at 30% 75%, #00ff9555, transparent 45%),
+      conic-gradient(from 0deg, #ff00aa, #aa00ff, #00e5ff, #00ff95, #ffe600, #ff00aa);
+    filter: blur(60px) saturate(1.4);
+    animation: spin 18s linear infinite, hue 9s linear infinite;
+    opacity: 0.55;
+  }
+  @keyframes spin { to { transform: rotate(360deg) scale(1.1); } }
+  @keyframes hue  { to { filter: blur(60px) saturate(1.4) hue-rotate(360deg); } }
+
+  #stage { position: relative; transition: transform 0.04s; }
+  canvas#game {
+    display: block; border-radius: 10px;
+    background: #0a0b16cc;
+    box-shadow: 0 0 0 1px #ffffff20, 0 0 40px #00e5ff66, 0 0 90px #ff00aa44;
+    animation: frameglow 4s ease-in-out infinite;
+  }
+  @keyframes frameglow {
+    0%,100% { box-shadow: 0 0 0 1px #ffffff20, 0 0 40px #00e5ff66, 0 0 90px #ff00aa44; }
+    50%     { box-shadow: 0 0 0 1px #ffffff20, 0 0 55px #ff00aa88, 0 0 110px #00ff9555; }
+  }
+  .shake { animation: shake 0.18s; }
+  @keyframes shake {
+    0%,100% { transform: translate(0,0); }
+    25% { transform: translate(-4px, 3px); }
+    50% { transform: translate(3px, -4px); }
+    75% { transform: translate(-3px, -2px); }
+  }
+
+  #overlay {
+    position: absolute; inset: 0; display: none;
+    align-items: center; justify-content: center; flex-direction: column;
+    background: #05060ccc; border-radius: 10px; text-align: center;
+    backdrop-filter: blur(3px);
+  }
+  #overlay.show { display: flex; }
+  #overlay h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: 4px;
+    background: linear-gradient(90deg,#ff00aa,#00e5ff,#00ff95);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: hue 4s linear infinite; }
+  #overlay p { margin: 2px 0; color: var(--dim); }
+
+  .panel {
+    position: relative; background: #0a0b16cc; border: 1px solid #ffffff18;
+    border-radius: 10px; padding: 16px 18px; width: 210px;
+    box-shadow: 0 0 30px #aa00ff44;
+  }
+  .panel h1 { margin: 0 0 14px; font-size: 16px; letter-spacing: 4px;
+    background: linear-gradient(90deg,#00e5ff,#ff00aa);
+    -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .row { display: flex; justify-content: space-between; margin: 5px 0; }
+  .row b { font-variant-numeric: tabular-nums; color: #00e5ff; text-shadow: 0 0 8px #00e5ffaa; }
+  .next { margin: 14px 0; }
+  .next canvas { background: #05060c; border-radius: 6px; box-shadow: inset 0 0 20px #aa00ff33; }
+  .keys { margin-top: 16px; color: var(--dim); font-size: 12px; }
+  .keys div { display: flex; justify-content: space-between; }
+  kbd { background: #05060c; border: 1px solid #ffffff22; border-radius: 4px;
+    padding: 0 5px; color: var(--fg); font-size: 11px; }
+  #audioHint { margin-top: 12px; font-size: 11px; color: #ffe600; }
+</style>
+</head>
+<body>
+  <div id="bg"></div>
+  <div id="stage">
+    <canvas id="game" width="300" height="600"></canvas>
+    <div id="overlay">
+      <h1>GAME OVER</h1>
+      <p id="ovScore">Score: 0</p>
+      <p>Beliebige Taste = neu</p>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h1>CLAUTRIS·GL</h1>
+    <div class="row"><span>Score</span><b id="score">0</b></div>
+    <div class="row"><span>Lines</span><b id="lines">0</b></div>
+    <div class="row"><span>Level</span><b id="level">1</b></div>
+    <div class="next">
+      <div style="color:var(--dim);margin-bottom:6px">Next</div>
+      <canvas id="next" width="120" height="120"></canvas>
+    </div>
+    <div class="keys">
+      <div><span>bewegen</span><span><kbd>←</kbd><kbd>→</kbd></span></div>
+      <div><span>drehen</span><kbd>↑</kbd></div>
+      <div><span>soft drop</span><kbd>↓</kbd></div>
+      <div><span>hard drop</span><kbd>Space</kbd></div>
+      <div><span>pause</span><kbd>P</kbd></div>
+      <div><span>mute</span><kbd>M</kbd></div>
+    </div>
+    <div id="audioHint">♪ Taste drücken für Sound</div>
+  </div>
+
+<script type="module">
+"use strict";
+
+// ============================== Konstanten ==============================
+const W = 10, H = 20, CELL = 30;
+
+const SHAPES = {
+  I: [[0,1],[1,1],[2,1],[3,1]], O: [[1,0],[2,0],[1,1],[2,1]],
+  T: [[1,0],[0,1],[1,1],[2,1]], S: [[1,0],[2,0],[0,1],[1,1]],
+  Z: [[0,0],[1,0],[1,1],[2,1]], J: [[0,0],[0,1],[1,1],[2,1]],
+  L: [[2,0],[0,1],[1,1],[2,1]],
+};
+// Neon-Palette (RGB 0..1)
+const COLORS = {
+  I: [0.10,0.95,1.00], O: [1.00,0.92,0.15], T: [0.85,0.25,1.00],
+  S: [0.25,1.00,0.55], Z: [1.00,0.20,0.55], J: [0.30,0.55,1.00], L: [1.00,0.55,0.10],
+};
+const SCORE_TABLE = [0,100,300,500,800];
+
+// ============================== WebGL ==============================
+const canvas = document.getElementById("game");
+const gl = canvas.getContext("webgl", { antialias: true, alpha: true, premultipliedAlpha: false });
+if (!gl) { document.body.innerHTML = "<p style='color:#fff'>WebGL nicht verfügbar.</p>"; throw new Error("no webgl"); }
+
+const VS = `
+  attribute vec2 aPos;
+  attribute vec4 aColor;
+  uniform vec2 uRes;
+  varying vec4 vColor;
+  void main() {
+    vec2 clip = (aPos / uRes) * 2.0 - 1.0;
+    gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+    vColor = aColor;
+  }`;
+const FS = `
+  precision mediump float;
+  varying vec4 vColor;
+  void main() { gl_FragColor = vec4(vColor.rgb * vColor.a, vColor.a); }`;
+
+function compile(c, type, src) {
+  const s = c.createShader(type);
+  c.shaderSource(s, src); c.compileShader(s);
+  if (!c.getShaderParameter(s, c.COMPILE_STATUS)) throw new Error(c.getShaderInfoLog(s));
+  return s;
+}
+function setupCtx(c) {
+  const p = c.createProgram();
+  c.attachShader(p, compile(c, c.VERTEX_SHADER, VS));
+  c.attachShader(p, compile(c, c.FRAGMENT_SHADER, FS));
+  c.linkProgram(p);
+  if (!c.getProgramParameter(p, c.LINK_STATUS)) throw new Error(c.getProgramInfoLog(p));
+  c.enable(c.BLEND);
+  return {
+    prog: p, buf: c.createBuffer(),
+    aPos: c.getAttribLocation(p, "aPos"),
+    aColor: c.getAttribLocation(p, "aColor"),
+    uRes: c.getUniformLocation(p, "uRes"),
+  };
+}
+const nextCanvas = document.getElementById("next");
+const ngl = nextCanvas.getContext("webgl", { antialias: true, alpha: true, premultipliedAlpha: false });
+const main = setupCtx(gl);
+const next = setupCtx(ngl);
+
+const FLOATS = 6; // x,y,r,g,b,a
+function quad(arr, x, y, w, h, c) {
+  const [r, g, b, a] = c;
+  const v = [x,y, x+w,y, x,y+h,  x+w,y, x+w,y+h, x,y+h];
+  for (let i = 0; i < v.length; i += 2) arr.push(v[i], v[i+1], r, g, b, a);
+}
+// Block = großer Glow-Halo (additiv) + dunkler Rahmen + helle Innenfläche.
+function pushBlock(halo, solid, px, py, size, color, opts = {}) {
+  const fade = opts.fade ?? 1;
+  const glow = opts.glow ?? 0.6;
+  const inset = opts.inset ?? 2;
+  const [r, g, b] = color;
+  if (glow > 0) {
+    const pad = size * 0.45;
+    quad(halo, px - pad, py - pad, size + pad*2, size + pad*2, [r, g, b, glow * fade]);
+  }
+  quad(solid, px, py, size, size, [r*0.30, g*0.30, b*0.30, fade]);
+  quad(solid, px+inset, py+inset, size-inset*2, size-inset*2, [r, g, b, fade]);
+  // kleines Highlight oben links
+  quad(solid, px+inset, py+inset, (size-inset*2)*0.5, (size-inset*2)*0.32,
+       [Math.min(1,r+0.4), Math.min(1,g+0.4), Math.min(1,b+0.4), 0.7*fade]);
+}
+
+function render(c, ctx, halo, solid, resW, resH) {
+  c.viewport(0, 0, resW, resH);
+  c.clearColor(0, 0, 0, 0);
+  c.clear(c.COLOR_BUFFER_BIT);
+  c.useProgram(ctx.prog);
+  c.uniform2f(ctx.uRes, resW, resH);
+  const stride = FLOATS * 4;
+  c.bindBuffer(c.ARRAY_BUFFER, ctx.buf);
+  c.enableVertexAttribArray(ctx.aPos);
+  c.vertexAttribPointer(ctx.aPos, 2, c.FLOAT, false, stride, 0);
+  c.enableVertexAttribArray(ctx.aColor);
+  c.vertexAttribPointer(ctx.aColor, 4, c.FLOAT, false, stride, 2 * 4);
+  // 1) Halos additiv
+  c.blendFunc(c.SRC_ALPHA, c.ONE);
+  c.bufferData(c.ARRAY_BUFFER, new Float32Array(halo), c.DYNAMIC_DRAW);
+  c.drawArrays(c.TRIANGLES, 0, halo.length / FLOATS);
+  // 2) Solide Blöcke normal
+  c.blendFunc(c.SRC_ALPHA, c.ONE_MINUS_SRC_ALPHA);
+  c.bufferData(c.ARRAY_BUFFER, new Float32Array(solid), c.DYNAMIC_DRAW);
+  c.drawArrays(c.TRIANGLES, 0, solid.length / FLOATS);
+}
+
+// ============================== Audio ==============================
+const Audio = (() => {
+  let ctx = null, master = null, muted = false, seqTimer = null, step = 0, nextNoteTime = 0;
+  const BPM = 150, STEP = 60 / BPM / 4; // 16tel
+  // Bass-/Lead-Pattern (MIDI-Noten, 0 = Pause)
+  const BASS = [33,0,33,0, 36,0,33,0, 31,0,31,0, 28,0,30,0];
+  const LEAD = [69,72,76,72, 71,74,67,71, 69,67,64,67, 72,76,79,76];
+  const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+  function ensure() {
+    if (ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctx = new AC();
+    master = ctx.createGain(); master.gain.value = 0.5; master.connect(ctx.destination);
+    startSeq();
+  }
+  function resume() { ensure(); if (ctx.state === "suspended") ctx.resume(); }
+
+  // Ein-Ton-Synth mit Hüllkurve
+  function tone(freq, dur, { type = "square", gain = 0.2, slideTo = null, when = 0 } = {}) {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime + when;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(master); o.start(t); o.stop(t + dur + 0.02);
+  }
+  function kick(when) {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime + when;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    g.gain.setValueAtTime(0.6, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.2);
+  }
+  function noiseHat(when, g = 0.08) {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime + when, len = 0.03;
+    const buf = ctx.createBuffer(1, ctx.sampleRate * len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const gain = ctx.createGain(); gain.gain.value = g;
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 7000;
+    src.connect(hp).connect(gain).connect(master); src.start(t);
+  }
+
+  // Look-ahead-Scheduler (klassisches Web-Audio-Pattern)
+  function scheduler() {
+    while (nextNoteTime < ctx.currentTime + 0.1) {
+      const when = nextNoteTime - ctx.currentTime;
+      if (!muted) {
+        if (step % 4 === 0) kick(when);
+        if (step % 2 === 0) noiseHat(when, step % 4 === 2 ? 0.12 : 0.06);
+        const bn = BASS[step]; if (bn) tone(mtof(bn), STEP * 1.8, { type: "sawtooth", gain: 0.12, when });
+        const ln = LEAD[step]; if (ln) tone(mtof(ln), STEP * 0.9, { type: "square", gain: 0.05, when });
+      }
+      step = (step + 1) % 16;
+      nextNoteTime += STEP;
+    }
+  }
+  function startSeq() {
+    nextNoteTime = ctx.currentTime + 0.05; step = 0;
+    seqTimer = setInterval(scheduler, 25);
+  }
+
+  return {
+    resume,
+    toggleMute() { muted = !muted; return muted; },
+    move()    { tone(330, 0.05, { gain: 0.12 }); },
+    rotate()  { tone(520, 0.06, { type: "triangle", gain: 0.14 }); },
+    soft()    { tone(180, 0.04, { gain: 0.08 }); },
+    lock()    { tone(120, 0.10, { type: "sawtooth", gain: 0.15, slideTo: 70 }); },
+    hard()    { tone(90, 0.14, { type: "sawtooth", gain: 0.22, slideTo: 45 }); },
+    clear(n)  { [0,1,2,3].slice(0, Math.max(1, n)).forEach((i) =>
+                  tone(mtof(72 + i*4 + n*2), 0.18, { type: "square", gain: 0.18, when: i*0.05 })); },
+    levelup() { [60,64,67,72].forEach((m,i) => tone(mtof(m),0.12,{type:"triangle",gain:0.15,when:i*0.06})); },
+    over()    { tone(330, 0.6, { type: "sawtooth", gain: 0.2, slideTo: 60 }); },
+  };
+})();
+
+// ============================== Spiel-Logik ==============================
+function rotate(cells) {
+  const r = cells.map(([x, y]) => [-y, x]);
+  const mnx = Math.min(...r.map(c => c[0])), mny = Math.min(...r.map(c => c[1]));
+  return r.map(([x, y]) => [x - mnx, y - mny]);
+}
+const makePiece = (k) => ({ kind: k, cells: SHAPES[k].map(c => c.slice()), x: (W >> 1) - 2, y: 0 });
+const coords = (p, cells, dx = 0, dy = 0) => (cells || p.cells).map(([x, y]) => [p.x + x + dx, p.y + y + dy]);
+function collide(board, cs) {
+  for (const [x, y] of cs) {
+    if (x < 0 || x >= W || y >= H) return true;
+    if (y >= 0 && board[y][x]) return true;
+  }
+  return false;
+}
+let bag = [];
+function nextFromBag() {
+  if (!bag.length) { bag = Object.keys(SHAPES); for (let i = bag.length-1; i > 0; i--) { const j = (Math.random()*(i+1))|0; [bag[i],bag[j]] = [bag[j],bag[i]]; } }
+  return makePiece(bag.pop());
+}
+
+let board, piece, upcoming, score, lines, level, fallMs, lastDrop, over, paused, flash = 0;
+const stage = document.getElementById("stage");
+
+function reset() {
+  board = Array.from({ length: H }, () => new Array(W).fill(null));
+  bag = []; piece = nextFromBag(); upcoming = nextFromBag();
+  score = 0; lines = 0; level = 1; fallMs = 500; lastDrop = 0; over = false; paused = false; flash = 0;
+  document.getElementById("overlay").classList.remove("show");
+  syncHud();
+}
+function shake() { stage.classList.remove("shake"); void stage.offsetWidth; stage.classList.add("shake"); }
+
+function lock() {
+  for (const [x, y] of coords(piece)) if (y >= 0) board[y][x] = COLORS[piece.kind];
+  let cleared = 0;
+  for (let y = H - 1; y >= 0; y--) {
+    if (board[y].every(c => c)) { board.splice(y, 1); board.unshift(new Array(W).fill(null)); cleared++; y++; }
+  }
+  if (cleared) {
+    const prevLevel = level;
+    score += SCORE_TABLE[cleared] * level;
+    lines += cleared;
+    level = 1 + ((lines / 10) | 0);
+    fallMs = Math.max(50, 500 - (level - 1) * 40);
+    flash = 1; shake();
+    Audio.clear(cleared);
+    if (level > prevLevel) Audio.levelup();
+  } else {
+    Audio.lock();
+  }
+  piece = upcoming; upcoming = nextFromBag();
+  if (collide(board, coords(piece))) {
+    over = true; Audio.over();
+    document.getElementById("ovScore").textContent = "Score: " + score;
+    document.getElementById("overlay").classList.add("show");
+  }
+  syncHud();
+}
+function hardDrop() {
+  while (!collide(board, coords(piece, null, 0, 1))) { piece.y++; score += 2; }
+  Audio.hard(); shake(); lock();
+}
+function step(now) {
+  if (now - lastDrop >= fallMs) {
+    lastDrop = now;
+    if (!collide(board, coords(piece, null, 0, 1))) piece.y++;
+    else lock();
+  }
+}
+function syncHud() {
+  document.getElementById("score").textContent = score;
+  document.getElementById("lines").textContent = lines;
+  document.getElementById("level").textContent = level;
+}
+
+// ============================== Eingabe ==============================
+addEventListener("keydown", (e) => {
+  Audio.resume();
+  document.getElementById("audioHint").style.display = "none";
+  const k = e.key;
+  if (k === "m" || k === "M") { const m = Audio.toggleMute(); document.getElementById("audioHint").style.display = m ? "block" : "none"; document.getElementById("audioHint").textContent = m ? "♪ stumm" : ""; return; }
+  if (over) { reset(); return; }
+  if (k === "p" || k === "P") { paused = !paused; return; }
+  if (paused) return;
+  if (k === "ArrowLeft")  { if (!collide(board, coords(piece, null, -1, 0))) { piece.x--; Audio.move(); } }
+  else if (k === "ArrowRight") { if (!collide(board, coords(piece, null, 1, 0))) { piece.x++; Audio.move(); } }
+  else if (k === "ArrowDown")  { if (!collide(board, coords(piece, null, 0, 1))) { piece.y++; score++; Audio.soft(); syncHud(); } }
+  else if (k === "ArrowUp") {
+    const r = rotate(piece.cells);
+    for (const dx of [0, -1, 1, -2, 2]) { if (!collide(board, coords(piece, r, dx, 0))) { piece.cells = r; piece.x += dx; Audio.rotate(); break; } }
+  } else if (k === " ") { e.preventDefault(); hardDrop(); }
+  if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"," "].includes(k)) e.preventDefault();
+}, { passive: false });
+
+// ============================== Render-Loop ==============================
+function ghostY() {
+  let gy = piece.y;
+  while (!collide(board, coords(piece, null, 0, gy - piece.y + 1))) gy++;
+  return gy;
+}
+function frame(now) {
+  const halo = [], solid = [];
+  // gelegte Blöcke
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (board[y][x]) pushBlock(halo, solid, x*CELL, y*CELL, CELL, board[y][x], { glow: 0.45 });
+  }
+  if (!over) {
+    const gy = ghostY();
+    for (const [x, y] of coords(piece, null, 0, gy - piece.y)) {
+      if (y >= 0 && !board[y][x]) pushBlock(halo, solid, x*CELL, y*CELL, CELL, COLORS[piece.kind], { fade: 0.30, glow: 0.15, inset: 4 });
+    }
+    for (const [x, y] of coords(piece)) {
+      if (y >= 0) pushBlock(halo, solid, x*CELL, y*CELL, CELL, COLORS[piece.kind], { glow: 0.7 });
+    }
+  }
+  // Line-Clear-Blitz: weißer Voll-Quad, der ausklingt
+  if (flash > 0) {
+    quad(solid, 0, 0, W*CELL, H*CELL, [1, 1, 1, flash * 0.6]);
+    flash = Math.max(0, flash - 0.08);
+  }
+  render(gl, main, halo, solid, canvas.width, canvas.height);
+
+  // Next-Vorschau
+  const nh = [], ns = [];
+  const cs = upcoming.cells;
+  const mnx = Math.min(...cs.map(c=>c[0])), mxx = Math.max(...cs.map(c=>c[0]));
+  const mny = Math.min(...cs.map(c=>c[1])), mxy = Math.max(...cs.map(c=>c[1]));
+  const sz = 24;
+  const offX = (nextCanvas.width  - (mxx-mnx+1)*sz)/2 - mnx*sz;
+  const offY = (nextCanvas.height - (mxy-mny+1)*sz)/2 - mny*sz;
+  for (const [x, y] of cs) pushBlock(nh, ns, offX + x*sz, offY + y*sz, sz, COLORS[upcoming.kind], { glow: 0.6 });
+  render(ngl, next, nh, ns, nextCanvas.width, nextCanvas.height);
+
+  if (!over && !paused) step(now);
+  requestAnimationFrame(frame);
+}
+
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
