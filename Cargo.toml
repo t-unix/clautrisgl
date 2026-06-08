@@ -1,0 +1,17 @@
+[package]
+name = "clautris"
+version = "0.1.0"
+edition = "2021"
+description = "Terminal Tetris with neon visuals and synthesized techno audio"
+
+[[bin]]
+name = "clautris"
+path = "src/main.rs"
+
+[dependencies]
+cpal = "0.15"
+crossterm = "0.28"
+
+[profile.release]
+opt-level = 3
+lto = true
